@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ASCII CAM — Real-time Webcam ASCII Art</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --green:     #00ff41;
+      --green-glow: rgba(0, 255, 65, 0.35);
+      --bg:        #000;
+      --surface:   rgba(6, 10, 6, 0.97);
+      --border:    rgba(0, 255, 65, 0.18);
+      --text:      rgba(255, 255, 255, 0.82);
+      --text-dim:  rgba(255, 255, 255, 0.38);
+    }
+
+    html, body {
+      width: 100%; height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      font-family: 'Courier New', Courier, monospace;
+      color: var(--text);
+    }
+
+    /* ─── Layout ─────────────────────────────────────────────────────────── */
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    #canvas-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+
+    #output {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ─── Overlay ─────────────────────────────────────────────────────────── */
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: #000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+      transition: opacity 0.6s ease;
+    }
+    #overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .logo {
+      font-size: clamp(2.4rem, 7vw, 5rem);
+      font-weight: bold;
+      letter-spacing: 0.35em;
+      color: var(--green);
+      text-shadow:
+        0 0 18px var(--green),
+        0 0 50px var(--green-glow),
+        0 0 100px rgba(0,255,65,0.15);
+      animation: pulse 3s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { text-shadow: 0 0 18px var(--green), 0 0 50px var(--green-glow); }
+      50%       { text-shadow: 0 0 30px var(--green), 0 0 80px var(--green-glow), 0 0 120px rgba(0,255,65,0.2); }
+    }
+
+    .tagline {
+      margin: 10px 0 52px;
+      font-size: 0.72rem;
+      letter-spacing: 0.38em;
+      color: var(--text-dim);
+      text-transform: uppercase;
+    }
+
+    #startBtn {
+      position: relative;
+      background: transparent;
+      border: 1px solid var(--green);
+      color: var(--green);
+      font-family: inherit;
+      font-size: 0.88rem;
+      letter-spacing: 0.22em;
+      padding: 14px 44px;
+      cursor: pointer;
+      text-transform: uppercase;
+      transition: all 0.2s;
+      overflow: hidden;
+    }
+    #startBtn::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: var(--green);
+      opacity: 0;
+      transition: opacity 0.2s;
+    }
+    #startBtn:hover {
+      color: #000;
+      background: var(--green);
+      box-shadow: 0 0 24px var(--green), 0 0 60px var(--green-glow);
+    }
+    #startBtn.error {
+      border-color: #f66;
+      color: #f66;
+    }
+
+    /* ─── Brand watermark ─────────────────────────────────────────────────── */
+    #brand {
+      position: absolute;
+      top: 14px;
+      left: 18px;
+      font-size: 10px;
+      letter-spacing: 0.28em;
+      color: rgba(0, 255, 65, 0.3);
+      text-transform: uppercase;
+      z-index: 5;
+      pointer-events: none;
+      text-shadow: 0 0 6px rgba(0,255,65,0.2);
+    }
+
+    /* ─── Controls bar ────────────────────────────────────────────────────── */
+    #controls {
+      flex-shrink: 0;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 9px 20px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      user-select: none;
+      backdrop-filter: blur(12px);
+    }
+
+    .sep {
+      width: 1px;
+      height: 22px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    /* FPS */
+    #fps {
+      font-size: 11px;
+      color: var(--green);
+      letter-spacing: 0.12em;
+      min-width: 68px;
+      text-shadow: 0 0 6px var(--green-glow);
+    }
+
+    /* Slider groups */
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .ctrl-label {
+      font-size: 9px;
+      color: var(--text-dim);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+    .ctrl-val {
+      font-size: 10px;
+      color: var(--text-dim);
+      min-width: 26px;
+      text-align: right;
+    }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 110px;
+      height: 3px;
+      background: rgba(0, 255, 65, 0.18);
+      border-radius: 2px;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+      cursor: pointer;
+    }
+    input[type=range]::-moz-range-thumb {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 6px var(--green);
+      cursor: pointer;
+      border: none;
+    }
+
+    /* Buttons */
+    .btn {
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.13);
+      color: var(--text-dim);
+      font-family: inherit;
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      padding: 6px 13px;
+      cursor: pointer;
+      text-transform: uppercase;
+      border-radius: 2px;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:hover {
+      border-color: rgba(255,255,255,0.36);
+      color: #fff;
+    }
+    .btn.active {
+      border-color: var(--green);
+      color: var(--green);
+      background: rgba(0,255,65,0.07);
+      text-shadow: 0 0 8px var(--green-glow);
+    }
+    .btn.action:hover {
+      border-color: var(--green);
+      color: var(--green);
+      box-shadow: 0 0 10px rgba(0,255,65,0.18);
+    }
+
+    /* Charset selector */
+    .ctrl-select {
+      background: transparent;
+      border: 1px solid rgba(255,255,255,0.13);
+      color: var(--text-dim);
+      font-family: inherit;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      padding: 5px 8px;
+      cursor: pointer;
+      border-radius: 2px;
+      outline: none;
+    }
+    .ctrl-select option { background: #0a100a; }
+
+    /* Flash feedback */
+    @keyframes flash {
+      0%   { opacity: 1; }
+      50%  { opacity: 0.3; }
+      100% { opacity: 1; }
+    }
+    .flashing { animation: flash 0.25s ease; }
+
+    /* Hidden helpers */
+    #video, #sample { display: none; }
+
+    /* Fullscreen: hide controls */
+    :fullscreen #controls        { display: none; }
+    :-webkit-full-screen #controls { display: none; }
+    :fullscreen #brand           { display: none; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="canvas-wrap">
+    <div id="brand">ASCII CAM</div>
+    <canvas id="output"></canvas>
+
+    <div id="overlay">
+      <div class="logo">ASCII CAM</div>
+      <div class="tagline">Real-time webcam ASCII art</div>
+      <button id="startBtn">&#9654;&nbsp;&nbsp;Start Camera</button>
+    </div>
+  </div>
+
+  <div id="controls">
+    <span id="fps">— FPS</span>
+    <div class="sep"></div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label">Density</span>
+      <input type="range" id="densitySlider" min="30" max="220" value="90" step="5">
+      <span class="ctrl-val" id="densityVal">90</span>
+    </div>
+
+    <div class="sep"></div>
+
+    <div class="ctrl-group">
+      <span class="ctrl-label">Charset</span>
+      <select class="ctrl-select" id="charsetSel">
+        <option value="detailed">Detailed</option>
+        <option value="classic">Classic</option>
+        <option value="blocks">Blocks</option>
+        <option value="minimal">Minimal</option>
+      </select>
+    </div>
+
+    <div class="sep"></div>
+
+    <button class="btn active" id="btnColor">Color</button>
+    <button class="btn"        id="btnHacker">Hacker</button>
+    <button class="btn"        id="btnInvert">Invert</button>
+    <button class="btn active" id="btnMirror">Mirror</button>
+    <button class="btn"        id="btnGlow">Glow</button>
+    <button class="btn"        id="btnScan">Scanlines</button>
+
+    <div class="sep"></div>
+
+    <button class="btn action" id="btnShot">&#128247; Save</button>
+    <button class="btn action" id="btnFS">&#x26F6; Fullscreen</button>
+  </div>
+</div>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="sample"></canvas>
+
+<script>
+(() => {
+  'use strict';
+
+  // ─── Character sets ────────────────────────────────────────────────────
+  const CHARSETS = {
+    detailed: ' .\'`^",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$',
+    classic:  ' .:-=+*#%@',
+    blocks:   ' ░▒▓█',
+    minimal:  ' .:=+#@',
+  };
+
+  // ─── DOM refs ──────────────────────────────────────────────────────────
+  const video        = document.getElementById('video');
+  const sample       = document.getElementById('sample');
+  const output       = document.getElementById('output');
+  const overlay      = document.getElementById('overlay');
+  const startBtn     = document.getElementById('startBtn');
+  const densitySlider= document.getElementById('densitySlider');
+  const densityVal   = document.getElementById('densityVal');
+  const fpsDisplay   = document.getElementById('fps');
+  const canvasWrap   = document.getElementById('canvas-wrap');
+  const btnColor     = document.getElementById('btnColor');
+  const btnHacker    = document.getElementById('btnHacker');
+  const btnInvert    = document.getElementById('btnInvert');
+  const btnMirror    = document.getElementById('btnMirror');
+  const btnGlow      = document.getElementById('btnGlow');
+  const btnScan      = document.getElementById('btnScan');
+  const btnShot      = document.getElementById('btnShot');
+  const btnFS        = document.getElementById('btnFS');
+  const charsetSel   = document.getElementById('charsetSel');
+
+  const sCtx = sample.getContext('2d', { willReadFrequently: true });
+  const oCtx = output.getContext('2d');
+
+  // ─── State ────────────────────────────────────────────────────────────
+  let mode     = 'color'; // 'color' | 'hacker'
+  let inverted = false;
+  let mirrored = true;
+  let glowOn   = false;
+  let scanOn   = false;
+  let running  = false;
+  let charset  = 'detailed';
+
+  // FPS tracking
+  let fpsFrames  = 0;
+  let fpsLast    = performance.now();
+  let fpsCurrent = 0;
+
+  // Screenshot flash
+  let shotFlash = 0;
+
+  // ─── Resize ───────────────────────────────────────────────────────────
+  function resizeOutput() {
+    output.width  = canvasWrap.clientWidth  || window.innerWidth;
+    output.height = canvasWrap.clientHeight || window.innerHeight;
+  }
+  window.addEventListener('resize', resizeOutput);
+  resizeOutput();
+
+  // ─── Saturation boost helper ──────────────────────────────────────────
+  function saturateRGB(r, g, b, factor) {
+    // Boost saturation around luma center
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const nr = Math.max(0, Math.min(255, lum + (r - lum) * factor));
+    const ng = Math.max(0, Math.min(255, lum + (g - lum) * factor));
+    const nb = Math.max(0, Math.min(255, lum + (b - lum) * factor));
+    return [nr | 0, ng | 0, nb | 0];
+  }
+
+  // ─── Start camera ─────────────────────────────────────────────────────
+  startBtn.addEventListener('click', async () => {
+    startBtn.textContent = 'Requesting access…';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      video.srcObject = stream;
+      await new Promise(res => video.addEventListener('loadedmetadata', res, { once: true }));
+      video.play();
+      overlay.classList.add('hidden');
+      running = true;
+      requestAnimationFrame(render);
+    } catch (err) {
+      startBtn.textContent = '✕ Camera denied — click to retry';
+      startBtn.classList.add('error');
+      console.error(err);
+    }
+  });
+
+  // ─── Control handlers ─────────────────────────────────────────────────
+  densitySlider.addEventListener('input', () => {
+    densityVal.textContent = densitySlider.value;
+  });
+
+  charsetSel.addEventListener('change', () => {
+    charset = charsetSel.value;
+  });
+
+  function setMode(m) {
+    mode = m;
+    btnColor.classList.toggle('active', m === 'color');
+    btnHacker.classList.toggle('active', m === 'hacker');
+  }
+  btnColor.addEventListener('click',  () => setMode('color'));
+  btnHacker.addEventListener('click', () => setMode('hacker'));
+
+  btnInvert.addEventListener('click', () => {
+    inverted = !inverted;
+    btnInvert.classList.toggle('active', inverted);
+  });
+  btnMirror.addEventListener('click', () => {
+    mirrored = !mirrored;
+    btnMirror.classList.toggle('active', mirrored);
+  });
+  btnGlow.addEventListener('click', () => {
+    glowOn = !glowOn;
+    btnGlow.classList.toggle('active', glowOn);
+  });
+  btnScan.addEventListener('click', () => {
+    scanOn = !scanOn;
+    btnScan.classList.toggle('active', scanOn);
+  });
+
+  // Screenshot
+  btnShot.addEventListener('click', () => {
+    if (!running) return;
+    shotFlash = 3; // frames to flash
+    const link = document.createElement('a');
+    link.download = `ascii-cam-${new Date().toISOString().replace(/[:.]/g,'-').slice(0,19)}.png`;
+    link.href = output.toDataURL('image/png');
+    link.click();
+    // flash button
+    btnShot.classList.add('flashing');
+    setTimeout(() => btnShot.classList.remove('flashing'), 300);
+  });
+
+  // Fullscreen
+  btnFS.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(console.error);
+    } else {
+      document.exitFullscreen();
+    }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const isFS = !!document.fullscreenElement;
+    btnFS.textContent = isFS ? '✕ Exit Full' : '⛶ Fullscreen';
+    resizeOutput();
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if (e.key === 'c') setMode('color');
+    if (e.key === 'h') setMode('hacker');
+    if (e.key === 'i') btnInvert.click();
+    if (e.key === 'm') btnMirror.click();
+    if (e.key === 'g') btnGlow.click();
+    if (e.key === 's') btnScan.click();
+    if (e.key === 'p' || e.key === ' ') btnShot.click();
+    if (e.key === 'f') btnFS.click();
+    if (e.key === 'ArrowRight') { densitySlider.value = Math.min(220, +densitySlider.value + 10); densityVal.textContent = densitySlider.value; }
+    if (e.key === 'ArrowLeft')  { densitySlider.value = Math.max(30,  +densitySlider.value - 10); densityVal.textContent = densitySlider.value; }
+  });
+
+  // ─── Main render loop ─────────────────────────────────────────────────
+  function render() {
+    requestAnimationFrame(render);
+    if (!running || video.readyState < 2) return;
+
+    const W    = output.width;
+    const H    = output.height;
+    const cols = +densitySlider.value;
+    const CHARS = CHARSETS[charset];
+
+    // Character grid dimensions
+    // Courier New: charWidth ≈ fontSize * 0.601, we want charW = W/cols
+    // So fontSize = (W/cols) / 0.601
+    // charH = fontSize * (line-height ~1.18)
+    const charW   = W / cols;
+    const fontSize = charW / 0.601;
+    const charH   = fontSize * 1.18;
+    const rows    = Math.ceil(H / charH);
+
+    // ── Sample video ──────────────────────────────────────────────────
+    sample.width  = cols;
+    sample.height = rows;
+    sCtx.save();
+    if (mirrored) {
+      sCtx.translate(cols, 0);
+      sCtx.scale(-1, 1);
+    }
+    sCtx.drawImage(video, 0, 0, cols, rows);
+    sCtx.restore();
+    const { data } = sCtx.getImageData(0, 0, cols, rows);
+
+    // ── Background ────────────────────────────────────────────────────
+    const bgColor = inverted ? '#fff' : '#000';
+    oCtx.fillStyle = bgColor;
+    oCtx.fillRect(0, 0, W, H);
+
+    // ── Screenshot flash overlay ──────────────────────────────────────
+    if (shotFlash > 0) {
+      oCtx.fillStyle = 'rgba(255,255,255,0.5)';
+      oCtx.fillRect(0, 0, W, H);
+      shotFlash--;
+    }
+
+    // ── ASCII text ────────────────────────────────────────────────────
+    oCtx.font = `${fontSize.toFixed(1)}px "Courier New", monospace`;
+    oCtx.textBaseline = 'top';
+
+    if (glowOn && mode === 'hacker') {
+      oCtx.shadowColor = '#00ff41';
+      oCtx.shadowBlur  = 4;
+    } else if (glowOn) {
+      oCtx.shadowBlur  = 3;
+    } else {
+      oCtx.shadowBlur  = 0;
+    }
+
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const idx = (row * cols + col) * 4;
+        let r = data[idx];
+        let g = data[idx + 1];
+        let b = data[idx + 2];
+
+        // Perceived luminance (ITU-R BT.709)
+        let lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        if (inverted) lum = 1 - lum;
+
+        // Map luminance to character
+        const ci   = Math.min(Math.floor(lum * CHARS.length), CHARS.length - 1);
+        const char = CHARS[ci];
+        if (char === ' ') continue; // transparent for dark areas → bg shows through
+
+        // Set color
+        if (mode === 'hacker') {
+          // Green channel only, intensity driven by lum
+          const v = Math.floor(lum * 255);
+          if (glowOn) oCtx.shadowColor = `rgb(0,${v},0)`;
+          oCtx.fillStyle = inverted
+            ? `rgb(0,${Math.floor((1 - lum) * 200)},0)`
+            : `rgb(0,${Math.max(v, 40)},0)`;
+        } else {
+          // Color mode: actual pixel color + saturation boost
+          let pr = r, pg = g, pb = b;
+          if (inverted) { pr = 255 - r; pg = 255 - g; pb = 255 - b; }
+          [pr, pg, pb] = saturateRGB(pr, pg, pb, 1.5);
+          if (glowOn) oCtx.shadowColor = `rgb(${pr},${pg},${pb})`;
+          oCtx.fillStyle = `rgb(${pr},${pg},${pb})`;
+        }
+
+        oCtx.fillText(char, col * charW, row * charH);
+      }
+    }
+
+    // ── Scanlines overlay ─────────────────────────────────────────────
+    if (scanOn) {
+      oCtx.shadowBlur = 0;
+      oCtx.fillStyle  = 'rgba(0,0,0,0.18)';
+      for (let y = 0; y < H; y += 2) {
+        oCtx.fillRect(0, y, W, 1);
+      }
+    }
+
+    // ── FPS counter ───────────────────────────────────────────────────
+    fpsFrames++;
+    const now     = performance.now();
+    const elapsed = now - fpsLast;
+    if (elapsed >= 600) {
+      fpsCurrent     = Math.round(fpsFrames / (elapsed / 1000));
+      fpsFrames      = 0;
+      fpsLast        = now;
+      fpsDisplay.textContent = `${fpsCurrent} FPS`;
+    }
+  }
+
+})();
+</script>
+</body>
+</html>
